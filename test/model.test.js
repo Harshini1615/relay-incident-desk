@@ -111,3 +111,42 @@ test('among one-step repairs, the higher recovered volume wins regardless of inp
     assert.deepEqual(plan(failures).best, { ids: ['seats'], gain: 220 });
   }
 });
+
+test('ticket store and delivery queue failures count each blocked action once through recovery', () => {
+  const failures = ['store', 'queue'];
+  const { before } = plan(failures);
+  assert.equal(before.rate, 180 + 40 + 80);
+  assert.deepEqual(
+    before.blocked.map(({ id, blockers }) => ({ id, blockers })),
+    [
+      { id: 'book', blockers: ['store'] },
+      { id: 'cancel', blockers: ['store'] },
+      { id: 'receive', blockers: ['store', 'queue'] },
+    ],
+  );
+
+  const storeRestored = plan(failures, ['store']);
+  assert.equal(storeRestored.after.rate, 80);
+  assert.equal(storeRestored.saved, 180 + 40);
+  assert.deepEqual(
+    storeRestored.after.blocked.map(({ id, blockers }) => ({ id, blockers })),
+    [{ id: 'receive', blockers: ['queue'] }],
+  );
+
+  const queueRestored = plan(failures, ['queue']);
+  assert.equal(queueRestored.after.rate, 180 + 40 + 80);
+  assert.equal(queueRestored.saved, 0);
+  assert.deepEqual(
+    queueRestored.after.blocked.map(({ id, blockers }) => ({ id, blockers })),
+    [
+      { id: 'book', blockers: ['store'] },
+      { id: 'cancel', blockers: ['store'] },
+      { id: 'receive', blockers: ['store'] },
+    ],
+  );
+
+  const bothRestored = plan(failures, ['store', 'queue']);
+  assert.equal(bothRestored.after.rate, 0);
+  assert.equal(bothRestored.saved, 180 + 40 + 80);
+  assert.deepEqual(bothRestored.after.blocked, []);
+});
