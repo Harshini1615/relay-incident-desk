@@ -1,0 +1,56 @@
+import express from 'express';
+import { Problem, createIncident, nextEvent, conflict } from './incident.js';
+
+export function makeApp(store) {
+  const app = express();
+  app.disable('x-powered-by');
+  const api = express.Router();
+  api.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  api.use(express.json({ limit: '12kb' }));
+  api.use((req, _res, next) => {
+    if (req.method === 'POST' && !req.is('application/json')) {
+      throw new Problem(415, 'Send application/json.');
+    }
+    next();
+  });
+
+  async function find(id) {
+    if (!/^INC-[A-F0-9]{4,8}$/.test(id)) throw new Problem(400, 'Invalid incident ID.');
+    const row = await store.get(id);
+    if (!row) throw new Problem(404, 'Incident not found.');
+    return row;
+  }
+
+  api.get('/incidents', async (_req, res) => res.json(await store.list()));
+  api.get('/incidents/:id', async (req, res) => res.json(await find(req.params.id)));
+  api.post('/incidents', async (req, res) => {
+    const row = await store.insert(createIncident(req.body));
+    res
+      .location('/api/incidents/' + row.id)
+      .status(201)
+      .json(row);
+  });
+  api.post('/incidents/:id/events', async (req, res) => {
+    const current = await find(req.params.id);
+    const event = nextEvent(current, req.body);
+    const saved = await store.append(current.id, current.version, event);
+    if (!saved) throw conflict();
+    res.status(201).json(saved);
+  });
+  api.use(() => {
+    throw new Problem(404, 'Unknown API route.');
+  });
+  api.use((error, _req, res, _next) => {
+    if (error instanceof Problem) return res.status(error.status).json({ error: error.message });
+    if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Request too large.' });
+    if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed JSON.' });
+    if (error.status === 415) return res.status(415).json({ error: 'Unsupported encoding.' });
+    console.error('Incident API error:', error.name);
+    res.status(503).json({ error: 'Storage unavailable. Check the connection and retry.' });
+  });
+  app.use('/api', api);
+  return app;
+}

@@ -1,0 +1,31 @@
+{
+  "name": "relay-incident-desk",
+  "version": "1.0.0",
+  "description": "A local incident desk for understanding recovery trade-offs in a bus booking system.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server/index.js --dev",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "test": "node --test test/*.test.js",
+    "test:db": "node --env-file-if-exists=.env --test test/mongo.integration.js",
+    "demo": "npm run build && node --env-file-if-exists=.env server/index.js --demo"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.5",
+    "express": "^5.1.0",
+    "lucide-react": "^0.542.0",
+    "mongodb": "^7.10.1",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "^12.0.0",
+    "rollup": "npm:@rollup/wasm-node@4.71.1",
+    "vite": "^7.1.4"
+  }
+}
