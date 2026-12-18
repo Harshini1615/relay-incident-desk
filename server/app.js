@@ -64,6 +64,9 @@ export function makeApp(store) {
   });
   api.use((error, _req, res, _next) => {
     if (error instanceof Problem) return res.status(error.status).json({ error: error.message });
+    if (error instanceof URIError && error.status === 400) {
+      return res.status(400).json({ error: 'Malformed incident URL.' });
+    }
     if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Request too large.' });
     if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed JSON.' });
     if (error.status === 415) return res.status(415).json({ error: 'Unsupported encoding.' });

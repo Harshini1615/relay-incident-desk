@@ -65,6 +65,9 @@ test('bad input stays out of MongoDB and API errors have useful status codes', a
   assert.equal((await request('', { ...example, note: 'a'.repeat(13000) })).status, 413);
   assert.equal((await fetch(base, { method: 'POST', body: 'text' })).status, 415);
   assert.equal((await request('/bogus')).status, 400);
+  const malformed = await request('/INC-%ZZ');
+  assert.equal(malformed.status, 400);
+  assert.equal(malformed.data.error, 'Malformed incident URL.');
   assert.equal((await request('/INC-0000')).status, 404);
   assert.equal((await request()).data.length, 3);
 });
