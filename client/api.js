@@ -1,8 +1,15 @@
-export async function request(path = '', body, signal) {
+export async function request(path = '', body, signal, { idempotencyKey } = {}) {
   const response = await fetch('/api/incidents' + path, {
     signal,
     ...(body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      ? {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }),
+          },
+          body: JSON.stringify(body),
+        }
       : {}),
   });
   const result = await response.json();

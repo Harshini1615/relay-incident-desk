@@ -1,90 +1,81 @@
-# Relay
+# Relay · Incident recovery for bus booking
 
-**When two services fail, which repair will let passengers book again?**
+**When a booking system breaks, which repair helps passengers first?**
 
-Relay is a local incident-response simulator for a bus-booking platform. It connects failed services to passenger actions, estimates the effect of a proposed repair, and keeps a record of what responders actually verified.
+Relay is a MERN application for practising incident response. An engineer can trace a service outage to passenger actions, compare repairs, and hand over an incident with a timeline of verified changes. The demo runs locally with fictional incidents and traffic estimates.
 
-![An incident affecting three passenger actions, with a proposed inventory repair reducing the estimate from 300 to 80 per hour](docs/incident.jpg)
+![Relay shows seat inventory and the delivery queue down. Restoring inventory would reduce blocked attempts from 300 to 80 per hour.](docs/incident.jpg)
 
-## Why this problem
+[Run the demo](#run-the-demo) · [Verification](#verification) · [Code0 activity log](#ai-development-experience)
 
-A bus-booking project made me think about what happens after a passenger pays but their ticket never arrives. An engineer sees a stalled delivery queue. A passenger wants to know whether the booking is safe. My Azure training introduced me to monitoring, and my data analysis internship taught me to explain the same numbers to different audiences. Relay brings these ideas together in a small exercise an on-call team could use to practise prioritisation and handoffs.
+## Why I chose this problem
 
-All names, incidents and rates in the demo are fictional. There is no access to a live booking system or cloud account.
+While working on a bus management project, I kept coming back to a passenger who has paid but still has no ticket. Has booking failed, or is delivery the only step that's blocked? The answer changes what the team should check first.
 
-## Run in two commands
+My Azure training introduced me to service monitoring. During my data analysis internship, I practised explaining the same numbers to different audiences. In Relay, an engineer can see which dependency failed, while a passenger gets a plain-language update about what they can still do.
 
-Use Node.js 24 with npm. Run these commands in the folder containing `package.json`.
+## Run the demo
+
+Use Node.js 24 and npm. From the directory containing `package.json`, run
 
 ```sh
 npm ci
 npm run demo
 ```
 
-Open [Relay on your computer](http://127.0.0.1:3000). The first launch downloads a MongoDB 7.0.24 binary for your platform. Allow time for this download. The demo builds React, starts an isolated MongoDB process and serves the interface and API through Express. Refreshing keeps your work. Stopping with Ctrl+C and restarting the demo restores the original scenarios.
+Open [Relay at 127.0.0.1:3000](http://127.0.0.1:3000). The first run downloads MongoDB 7.0.24 for your platform. Express serves the built React app and the API together. The demo starts a temporary database, so you can refresh the browser and keep working. Press Ctrl+C to stop. The next demo starts with the original scenarios.
 
-### Keep data across restarts
+On Windows, use `npm.cmd` in place of `npm` if PowerShell blocks `npm.ps1`. The message `.env not found. Continuing without it.` is expected in demo mode.
 
-Start a local MongoDB service or prepare a dedicated MongoDB database. The default is `mongodb://127.0.0.1:27017/relay`. To change it, copy `.env.example` to `.env` and set `MONGODB_URI` with a database name. Keep credentials out of Git. Sample records are inserted only if their IDs are missing.
+## Try it in a minute
 
-```sh
-npm run build
-npm start
-```
+1. Open **INC-1042**. Select **Book a seat** on the impact map. Seat inventory is unavailable, while payments and the ticket store are working.
+2. Leave **Seat inventory** selected in the planner and switch to **Preview**. Bookings and cancellations recover. [The preview shows why delivery is still blocked](docs/preview.jpg).
+3. Open **Status update**. Compare **Passengers** and **Engineering**. Both describe the saved incident. A preview alone never changes a status message.
+4. Select both failed services, choose **Review recovery**, record what you checked in the simulation and confirm. Once all services are available, the incident moves to **Monitoring**. Use **Log update** to record a final check and select **Resolved**.
+5. Open **INC-1041** from **Incidents**. Try restoring just one service. Both payments and seat inventory must work before passengers can book or cancel.
 
-For source edits, use `npm run dev` with the same database, then refresh the browser after changes. The demo always uses its own temporary database.
+To create your own exercise, choose **New incident**, enter an owner and symptoms, and select the unavailable services. Use **Log update** to hand off an incident or report a regression. Search by title, owner or ID to find it again.
 
-## One-minute walkthrough
+## How the recovery planner works
 
-1. **Trace the issue.** Open INC-1042 and select **Book a seat**. Seat inventory blocks bookings and cancellations. The delivery queue blocks existing tickets from being sent. Search remains available.
-2. **Try a repair.** Inventory is suggested first. Switch the map to **Preview**. The estimate falls from 300 to 80 blocked actions per hour. Select **Receive a ticket** to see why it is still unavailable.
-3. **Check the message.** Open **Status update** and switch between **Passengers** and **Engineering**. Both use the last saved state. A simulation never announces a recovery.
-4. **Record evidence.** Close the message. Use **Review recovery**, enter a test result, and confirm. After restoring the remaining service, the incident moves to Monitoring. Use **Log update** to record a final check and select Resolved.
-5. **Try a counterexample.** Open INC-1041 from **Incidents**. Deselect either repair. The other service still blocks the same 220 actions. Fixing just one restores none.
-
-[See the preview with the remaining dependency highlighted](docs/preview.jpg)
-
-Use **New incident** to create a scenario, assign an owner and record symptoms. Use **Log update** for a handoff, a new failure or a regression while monitoring. Search the incident list by title, owner or ID. Resolved incidents are read-only.
-
-## How the estimate works
-
-| Passenger action | Required services | Sample attempts per hour |
+| Passenger action | Required services | Simulated attempts per hour |
 | --- | --- | ---: |
 | Find a bus | Route search | 420 |
 | Book a seat | Seat inventory, payments, ticket store | 180 |
 | Cancel a ticket | Seat inventory, payments, ticket store | 40 |
 | Receive a ticket | Ticket store, delivery queue | 80 |
 
-Each row is an independent operation. A passenger who already chose a route can attempt a booking without searching again. Delivery may concern a ticket issued earlier.
+In [the shared model](shared/model.js), `impact()` checks each passenger action once. If one or more required services are down, the action contributes its rate once. `plan()` repeats the calculation after removing the proposed repairs. It favours the smallest group of repairs that restores an action, then the largest reduction in blocked attempts.
 
-For each action, intersect the required services with the failed services. If any remain, count that action's rate once. Repeat after removing the proposed repairs. The difference is the projected recovery.
+**How much does fixing the queue help?** In both examples, 180 bookings, 40 cancellations and 80 deliveries are blocked each hour.
 
-In INC-1042, 180 bookings + 40 cancellations + 80 deliveries = **300** blocked attempts per hour. Restoring inventory leaves 80, a reduction of 220 ÷ 300 ≈ **73%**. These are illustrative action attempts. A single passenger can make multiple attempts.
+| Failed services | Blocked before | Blocked after restoring only the delivery queue | Why |
+| --- | ---: | ---: | --- |
+| Seat inventory and delivery queue | 300 | 220 | The ticket store is available, so delivery can resume. |
+| Ticket store and delivery queue | 300 | 300 | Delivery still needs the ticket store. |
 
-To suggest a next step, the planner considers the missing services for each blocked action. It favours the smallest group that restores anything and breaks ties by total restored volume. This also finds useful joint repairs when every single repair has zero effect. An engineer still needs to check repair duration, safety and cost.
+For INC-1042, restoring seat inventory first recovers **220 attempts per hour** (73%), leaving 80 blocked. These estimates count attempts. One passenger can make several attempts, and actual repair times are unknown.
 
 ## Architecture
 
-| Area | Implementation and responsibility |
+| Layer | Responsibility |
 | --- | --- |
-| React and Vite | [Main screen](client/main.jsx), [map and planner](client/Impact.jsx), [forms and status updates](client/Dialogs.jsx). Preview selections stay in React state. |
-| Business logic | [Shared model](shared/model.js) contains dependencies, rates, impact calculations, ranking and the two message formats. |
-| Node.js and Express | [API routes](server/app.js) handle JSON and HTTP errors. [Incident rules](server/incident.js) validate fields and state changes. |
-| MongoDB | [Store](server/store.js) uses the official driver, a unique ID index and an updated-time index. Each incident stores current fields, a version and an ordered array of events. |
-| Entry point | [Server](server/index.js) serves the API and built client on one origin. [Sample data](server/samples.js) supplies three repeatable exercises. |
+| React and Vite | [Screens](client/main.jsx), [impact map](client/Impact.jsx), [forms](client/Dialogs.jsx) and [HTTP requests](client/api.js). Preview selections stay in the browser. |
+| Shared JavaScript | [Model](shared/model.js) defines dependencies, impact, repair suggestions and audience-specific messages. |
+| Node.js and Express | [Routes](server/app.js) handle requests and errors. [Incident rules](server/incident.js) validate inputs and enforce phase transitions. |
+| MongoDB | [Store](server/store.js) keeps the current state, version and timeline in one document per incident. [Sample data](server/samples.js) supplies three practice scenarios. |
 
-A single update uses the incident ID and expected version in MongoDB's write filter. It changes the current state, appends an event and increments the version together. If another responder already saved a change, the API returns 409 so the second person can reload. The frontend never supplies an impact total, timestamp or event history.
+### API and data integrity
 
-### HTTP API
-
-| Method | Path | Success |
+| Method | Endpoint | Successful response |
 | --- | --- | --- |
-| GET | `/api/incidents` | 200 with summaries, newest change first |
-| GET | `/api/incidents/:id` | 200 with the current version and event history |
-| POST | `/api/incidents` | 201 with the new incident |
+| GET | `/api/incidents` | 200 with incident summaries |
+| GET | `/api/incidents/:id` | 200 with current state and history |
+| POST | `/api/incidents` | 201 for a new incident or 200 for a matching retry |
 | POST | `/api/incidents/:id/events` | 201 with the updated incident |
 
-Create an incident with this JSON body.
+The create endpoint accepts a JSON body like this one.
 
 ```json
 {
@@ -95,34 +86,48 @@ Create an incident with this JSON body.
 }
 ```
 
-For a follow-up, omit `title`, include the current numeric `version` and a `phase`, and send the full list of services still down. Valid service IDs are `search`, `seats`, `pay`, `store` and `queue`. Investigating and Mitigating need a failure. Monitoring requires no failures. Only a monitored incident can be resolved.
+**Retrying a create.** The form sends an `Idempotency-Key` header. MongoDB enforces uniqueness for keyed requests. When a response is lost, repeating the original request with the same key returns the same ID and the current incident, including any later updates. Reusing the key for different details returns 409. A different key starts an independent incident. Clients that omit the header create a new incident on each request.
 
-An error returns JSON with an `error` string. Common responses include 400 for invalid input, 404 for an unknown record, 409 for stale or closed records, 413 for an oversized body, 415 for an unsupported media type and 503 for a storage failure.
+**Editing at the same time.** An update includes the owner, note, full failure list, phase and current version. MongoDB matches the incident ID and expected version in one write, appends the event and advances the version. If another responder saved first, the second request receives 409 and must reload. Resolved incidents are read-only.
+
+The API returns JSON errors. Invalid fields return 400, unknown incidents return 404, oversized requests return 413 and unsupported content types return 415. A storage failure can return 503.
 
 ## Verification
 
-```sh
-npm test
-npm run test:db
-npm run build
-```
+I ran these checks locally on Windows with Node.js 24.24.0. All 22 tests passed.
 
-The unit suite checks the calculations across all 32 failure sets and their 243 possible failure/repair pairs, message separation, validation and state transitions. The integration suite starts a separate real MongoDB process and sends HTTP requests to Express. It checks persistence, invalid inputs, partial recoveries, simultaneous edits and repeated startup. It never uses your configured database. [The CI workflow](.github/workflows/test.yml) runs both suites and a production build.
+| Command | Result | Coverage |
+| --- | --- | --- |
+| `npm test` | 10 passed | [Model tests](test/model.test.js) cover all 32 failure sets, repair combinations, message privacy, validation and phase transitions. |
+| `npm run test:db` | 12 passed | [Integration tests](test/mongo.integration.js) use HTTP and a separate temporary MongoDB instance. They cover persistence, conflicting edits, invalid requests and seven creation scenarios. |
+| `npm run build` | Passed | Vite produced the production client bundle. |
 
-For manual testing, run the walkthrough above, then open an incident in two tabs. Save an update in one and try to save from the older tab. Check that the older tab offers to reload and the first note is preserved.
-
-## Limits and troubleshooting
-
-- This is a local training tool. It has no authentication, tenant isolation, alert ingestion or live repair capability. Keep the server on localhost and use fictional data.
-- Rates and dependencies are fixed in the shared model. All failures are treated as complete outages. There is no prediction of unique passengers, lost revenue or repair time.
-- A record stores its events in one document and the list is unpaginated. Larger deployments would need retention limits, pagination, access controls and a live event feed. Use the refresh button to see other responders' changes.
-- If the initial binary download is unavailable or the platform is unsupported, use persistent mode with an existing MongoDB instance. For tests, a compatible local binary can be supplied through `MONGOMS_SYSTEM_BINARY`.
-- If the server cannot start, check your Node version, database connection and port. Set `PORT` in `.env` if port 3000 is busy. If clipboard access is blocked, select the status text and copy it manually.
+[GitHub Actions](.github/workflows/test.yml) runs these checks on pushes and pull requests. To check a stale edit manually, open the same active incident in two tabs. Save an update in one tab, then submit the older form. The second tab should offer a reload, and the first note should remain in the timeline.
 
 ## AI development experience
 
-ChatGPT assisted with project planning, implementation, test design and documentation. The project includes reproducible checks for its calculations, API and storage behaviour.
+I used [Code0 in VS Code](https://marketplace.visualstudio.com/items?itemName=frigga.code0) for the four activities below. ChatGPT also helped with the project idea, implementation, debugging, test design and documentation.
 
-### Code0 activity log
+### 1. Explain the suggested repair
 
-No Code0 sessions are recorded in this copy.
+I asked Code0 to trace `impact()` and `plan()`. I checked the estimate on INC-1042 in the running app. Restoring seat inventory in the preview reduced the estimate from 300 to 80. After I recorded both services as recovered, the map showed zero blocked actions. I moved the incident through Monitoring to Resolved and checked the timeline.
+
+### 2. Test an action with two blockers
+
+Code0 helped write a regression test for a failed ticket store and delivery queue. I checked the Git diff and ran the model suite. It grew from nine passing tests to ten. The new test shows that fixing only the queue leaves all 300 attempts blocked. Fixing only the store leaves 80, and fixing both leaves zero.
+
+### 3. Review concurrent updates and error handling
+
+Code0 traced the version check from Express to the conditional MongoDB write. I ran the original five database tests, including the case where two responders submit the same version. One update succeeds and the other conflicts. The review also identified a separate risk during creation. If a save succeeds and its response disappears, a retry could create a second incident.
+
+### 4. Make incident creation safe to retry
+
+Code0 helped add the request key, MongoDB uniqueness check, form behaviour and seven integration tests. I paused a write when the preview showed React code for a database test file and requested a test-only draft. I ran both suites and the build. The lost-response test confirmed that the incident already existed before the retry. The retry returned that same incident, and the database still held one record.
+
+## Limits and troubleshooting
+
+- The form keeps the latest submission key while it stays open. Closing the form or submitting different details can lose the original key. Check the incident list before starting over after an uncertain save.
+- Relay simulates full service outages using fixed rates. It has no live monitoring, automated repairs, authentication or tenant isolation. Keep it on localhost and use fictional data.
+- Incident history grows inside a single document. A larger deployment would need retention rules, pagination and access controls. Refresh to see other responders' changes.
+- For **persistent data**, run MongoDB locally at `mongodb://127.0.0.1:27017/relay` or copy `.env.example` to `.env` and set `MONGODB_URI` to a dedicated database. Run `npm run build` followed by `npm start`. Use `npm run dev` for development. Keep credentials out of Git.
+- If the initial MongoDB download fails, use an existing server in persistent mode. For isolated tests, point `MONGOMS_SYSTEM_BINARY` to a compatible local MongoDB binary. Check the Node version and set `PORT` if port 3000 is busy.

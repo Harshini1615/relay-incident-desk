@@ -1,6 +1,8 @@
 import { test, before, after } from 'node:test';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { temporaryDatabase } from '../server/temporary.js';
 import { openStore } from '../server/store.js';
 import { makeApp } from '../server/app.js';
@@ -19,19 +21,26 @@ after(async () => {
   await store?.close();
   await db?.stop();
 });
-async function request(path = '', body) {
+async function request(path = '', body, { address = base, key } = {}) {
   const res = await fetch(
-    base + path,
+    address + path,
     body === undefined
       ? {}
       : {
           method: 'POST',
           body: typeof body === 'string' ? body : JSON.stringify(body),
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(key !== undefined && { 'Idempotency-Key': key }),
+          },
         },
   );
   assert.match(res.headers.get('content-type'), /json/);
-  return { status: res.status, data: await res.json() };
+  return {
+    status: res.status,
+    location: res.headers.get('location'),
+    data: await res.json(),
+  };
 }
 const example = {
   title: 'Search interrupted',
@@ -131,4 +140,206 @@ test('a partial recovery persists only confirmed services and retains the earlie
     saved.events.map((e) => e.failures),
     [['seats', 'queue'], ['queue']],
   );
+});
+
+async function creationFixture(context, name, handler = makeApp) {
+  const uri = db.getUri(name);
+  const database = await openStore(uri, false);
+  const http = createServer(handler(database));
+
+  context.after(async () => {
+    try {
+      if (http.listening) {
+        await new Promise((resolve) => {
+          http.close(resolve);
+          http.closeAllConnections();
+        });
+      }
+    } finally {
+      await database.close();
+    }
+  });
+
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  const address = 'http://127.0.0.1:' + http.address().port + '/api/incidents';
+
+  return {
+    uri,
+    database,
+    create: (body, key) => request('', body, { address, key }),
+    read: (path, body) => request(path, body, { address }),
+  };
+}
+
+function overlapCreations(database, arrivals) {
+  const { promise: ready, resolve: release } = Promise.withResolvers();
+
+  return makeApp({
+    ...database,
+    async insertWithKey(incident, key, fingerprint) {
+      arrivals.push(key);
+      if (arrivals.length === 2) release();
+
+      await Promise.race([
+        ready,
+        delay(5000, undefined, { ref: false }).then(() => {
+          throw new Error('Both create requests must reach the insert');
+        }),
+      ]);
+
+      return database.insertWithKey(incident, key, fingerprint);
+    },
+  });
+}
+
+function assertReplay(retry, original) {
+  assert.equal(retry.status, 200);
+  assert.equal(retry.location, original.location);
+  assert.deepEqual(retry.data, original.data);
+}
+
+async function assertOnlyIncident(database, expected) {
+  const summaries = await database.list();
+  assert.deepEqual(summaries.map(({ id }) => id), [expected.id]);
+  assert.deepEqual(await database.get(expected.id), expected);
+}
+
+test('repeating a create with the same key returns the original incident', async (context) => {
+  const { create, database } = await creationFixture(context, 'creation_replay');
+  const created = await create(example, 'same-submission');
+
+  assert.equal(created.status, 201);
+  assert.equal(created.location, '/api/incidents/' + created.data.id);
+  assert.equal(created.data.version, 1);
+  assert.equal(created.data.events.length, 1);
+  assert.ok(!Object.hasOwn(created.data, 'creationKey'));
+  assert.ok(!Object.hasOwn(created.data, 'creationFingerprint'));
+
+  assertReplay(await create(example, 'same-submission'), created);
+  await assertOnlyIncident(database, created.data);
+});
+
+test('simultaneous creates with the same key write one incident', async (context) => {
+  const arrivals = [];
+  const { create, database } = await creationFixture(context, 'creation_race', (store) =>
+    overlapCreations(store, arrivals),
+  );
+  const key = 'concurrent-submission';
+  const results = await Promise.all([create(example, key), create(example, key)]);
+
+  assert.deepEqual(arrivals, [key, key], 'both requests reached insertWithKey');
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 201]);
+  const created = results.find(({ status }) => status === 201);
+  const replayed = results.find(({ status }) => status === 200);
+  assertReplay(replayed, created);
+  assert.equal(created.data.events.length, 1);
+  await assertOnlyIncident(database, created.data);
+});
+
+test('retrying after the create response is lost returns the committed incident', async (context) => {
+  let dropped = false;
+
+  const { create, uri } = await creationFixture(context, 'creation_lost_response', (database) => {
+    const app = makeApp(database);
+
+    return (req, res) => {
+      const end = res.end;
+      res.end = function (...args) {
+        if (!dropped && req.method === 'POST' && this.statusCode === 201) {
+          dropped = true;
+          return this.destroy();
+        }
+        return end.apply(this, args);
+      };
+      app(req, res);
+    };
+  });
+
+  await assert.rejects(create(example, 'lost-response'), TypeError);
+  assert.equal(dropped, true);
+
+  const observer = await openStore(uri, false);
+  try {
+    const summaries = await observer.list();
+    assert.equal(summaries.length, 1);
+    const saved = await observer.get(summaries[0].id);
+    assert.equal(saved.version, 1);
+    assert.equal(saved.events.length, 1);
+
+    assertReplay(await create(example, 'lost-response'), {
+      location: '/api/incidents/' + saved.id,
+      data: saved,
+    });
+    await assertOnlyIncident(observer, saved);
+  } finally {
+    await observer.close();
+  }
+});
+
+test('reusing a key with different incident details returns 409', async (context) => {
+  const { create, database } = await creationFixture(context, 'creation_conflict');
+  const created = await create(example, 'original-details');
+  assert.equal(created.status, 201);
+
+  const conflict = await create(
+    { ...example, note: 'Changed timeline note.' },
+    'original-details',
+  );
+
+  assert.equal(conflict.status, 409);
+  assert.match(conflict.data.error, /already used for a different incident/);
+  assertReplay(await create(example, 'original-details'), created);
+  await assertOnlyIncident(database, created.data);
+});
+
+test('identical payloads with different keys create independent incidents', async (context) => {
+  const { create, database } = await creationFixture(context, 'creation_independent');
+  const first = await create(example, 'first-submission');
+  const second = await create(example, 'second-submission');
+
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  assert.notEqual(first.data.id, second.data.id);
+  assert.notEqual(first.location, second.location);
+  assert.deepEqual(
+    (await database.list()).map(({ id }) => id).sort(),
+    [first.data.id, second.data.id].sort(),
+  );
+});
+
+test('unkeyed requests still create distinct incidents alongside keyed requests', async (context) => {
+  const { create, database } = await creationFixture(context, 'creation_legacy');
+  const keyed = await create(example, 'keyed-submission');
+  const first = await create(example);
+  const second = await create(example);
+  const results = [keyed, first, second];
+
+  assert.ok(results.every(({ status }) => status === 201));
+  const ids = results.map(({ data }) => data.id);
+  assert.equal(new Set(ids).size, 3);
+  assert.deepEqual((await database.list()).map(({ id }) => id).sort(), ids.sort());
+});
+
+test('a create replay after an incident update returns the current incident', async (context) => {
+  const { create, read, database } = await creationFixture(context, 'creation_after_update');
+  const created = await create(example, 'updated-incident');
+  assert.equal(created.status, 201);
+
+  const updated = await read('/' + created.data.id + '/events', {
+    owner: 'New responder',
+    note: 'Confirmed the search issue.',
+    failures: ['search'],
+    phase: 'Mitigating',
+    version: 1,
+  });
+
+  assert.equal(updated.status, 201);
+  assert.equal(updated.data.version, 2);
+  assert.equal(updated.data.events.length, 2);
+  assertReplay(await create(example, 'updated-incident'), {
+    location: created.location,
+    data: updated.data,
+  });
+  await assertOnlyIncident(database, updated.data);
 });

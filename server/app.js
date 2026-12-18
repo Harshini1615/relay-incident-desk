@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash } from 'node:crypto';
 import { Problem, createIncident, nextEvent, conflict } from './incident.js';
 
 export function makeApp(store) {
@@ -27,10 +28,28 @@ export function makeApp(store) {
   api.get('/incidents', async (_req, res) => res.json(await store.list()));
   api.get('/incidents/:id', async (req, res) => res.json(await find(req.params.id)));
   api.post('/incidents', async (req, res) => {
-    const row = await store.insert(createIncident(req.body));
+    const key = req.get('Idempotency-Key');
+    if (key !== undefined && !/^[A-Za-z0-9._~-]{1,128}$/.test(key)) {
+      throw new Problem(400, 'Invalid Idempotency-Key.');
+    }
+    const incident = createIncident(req.body);
+    let row = incident;
+    let status = 201;
+    if (key === undefined) {
+      row = await store.insert(incident);
+    } else {
+      const { title, owner, failures, events } = incident;
+      const fingerprint = createHash('sha256')
+        .update(JSON.stringify([title, owner, events[0].note, [...failures].sort()]))
+        .digest('hex');
+      const saved = await store.insertWithKey(incident, key, fingerprint);
+      if (!saved) throw new Problem(409, 'This submission key was already used for a different incident.');
+      row = saved.incident;
+      status = saved.created ? 201 : 200;
+    }
     res
       .location('/api/incidents/' + row.id)
-      .status(201)
+      .status(status)
       .json(row);
   });
   api.post('/incidents/:id/events', async (req, res) => {

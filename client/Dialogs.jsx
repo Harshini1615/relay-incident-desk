@@ -43,6 +43,12 @@ export function Editor({ incident, recovery, onSave, close, refresh }) {
   const [resolve, setResolve] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const submission = useRef(null);
+  const createPayload = creating
+    ? JSON.stringify([title.trim(), owner.trim(), note.trim(), [...failures].sort()])
+    : null;
+  const updateConflict = !creating && error?.status === 409;
+  const createConflict = creating && error?.status === 409 && error.payload === createPayload;
   const phase = failures.length || creating ? activePhase : resolve ? 'Resolved' : 'Monitoring';
   const restoring =
     reviewing &&
@@ -61,17 +67,27 @@ export function Editor({ incident, recovery, onSave, close, refresh }) {
 
   async function save(e) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || updateConflict || createConflict) return;
     setBusy(true);
     setError(null);
     try {
       const data = { owner, note, failures };
-      const saved = creating
-        ? await request('', { ...data, title })
-        : await request('/' + incident.id + '/events', { ...data, phase, version: incident.version });
+      let saved;
+      if (creating) {
+        if (submission.current?.payload !== createPayload) {
+          const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+          const key = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+          submission.current = { payload: createPayload, key };
+        }
+        saved = await request('', { ...data, title }, undefined, {
+          idempotencyKey: submission.current.key,
+        });
+      } else {
+        saved = await request('/' + incident.id + '/events', { ...data, phase, version: incident.version });
+      }
       onSave(saved);
     } catch (err) {
-      setError(err);
+      setError({ message: err.message, status: err.status, payload: createPayload });
       setBusy(false);
     }
   }
@@ -176,9 +192,20 @@ export function Editor({ incident, recovery, onSave, close, refresh }) {
         {error && (
           <div className="error" role="alert">
             {error.message}
-            {error.status === 409 && (
+            {updateConflict && (
               <button type="button" onClick={refresh}>
                 Reload incident
+              </button>
+            )}
+            {createConflict && (
+              <button
+                type="button"
+                onClick={() => {
+                  submission.current = null;
+                  setError(null);
+                }}
+              >
+                Start a new submission
               </button>
             )}
           </div>
@@ -187,7 +214,7 @@ export function Editor({ incident, recovery, onSave, close, refresh }) {
           <button className="btn" type="button" disabled={busy} onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" disabled={busy || error?.status === 409}>
+          <button className="btn primary" disabled={busy || updateConflict || createConflict}>
             {busy ? 'Saving…' : submitLabel}
             <ArrowRight size={16} />
           </button>
