@@ -6,7 +6,7 @@ Relay is a MERN application for practising incident response. An engineer can tr
 
 ![Relay shows seat inventory and the delivery queue down. Restoring inventory would reduce blocked attempts from 300 to 80 per hour.](docs/incident.jpg)
 
-[Run the demo](#run-the-demo) · [Verification](#verification) · [Code0 activity log](#ai-development-experience)
+[Open the live demo](https://portfolio-harshinii.vercel.app/relay/) · [Run locally](#run-the-demo) · [Verification](#verification) · [Code0 activity log](#ai-development-experience)
 
 ## Why I chose this problem
 
