@@ -17,7 +17,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { impact, serviceName } from '../shared/model.js';
-import { request, when } from './api.js';
+import { hosted, request, when } from './api.js';
 import { Workspace, ServiceModel } from './Impact.jsx';
 import { Editor, Share } from './Dialogs.jsx';
 import './styles.css';
@@ -36,7 +36,7 @@ function Header({ page, create }) {
     <header>
       <div className="shell mast">
         <a href="#INC-1042" className="brand">
-          <img width="35" height="35" src="/relay.svg" alt="" />
+          <img width="35" height="35" src={import.meta.env.BASE_URL + 'relay.svg'} alt="" />
           Relay
         </a>
         <nav>
@@ -59,6 +59,41 @@ function Header({ page, create }) {
         </button>
       </div>
     </header>
+  );
+}
+
+function DemoNotice() {
+  const [busy, setBusy] = useState(false);
+  const [restarted, setRestarted] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const show = () => setRestarted(true);
+    window.addEventListener('relay-restarted', show);
+    return () => window.removeEventListener('relay-restarted', show);
+  }, []);
+  async function reset() {
+    if (!window.confirm('Reset this practice session and discard its edits?')) return;
+    setBusy(true);
+    try {
+      await request('reset', {});
+      window.history.replaceState(null, '', window.location.pathname + '#INC-1042');
+      window.location.reload();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <aside className="practice">
+      <div className="shell">
+        <span role="status">
+          <strong>{restarted ? 'New session.' : 'Practice session.'}</strong>{' '}
+          Changes are temporary. Use fictional names and notes.
+          {error && ' ' + error}
+        </span>
+        <button type="button" onClick={reset} disabled={busy}>Reset demo</button>
+      </div>
+    </aside>
   );
 }
 
@@ -268,6 +303,7 @@ function App() {
   return (
     <>
       <Header page={page} create={() => setModal({ type: 'new' })} />
+      {hosted && <DemoNotice />}
       <main className="shell">
         {page === 'model' ? (
           <ServiceModel />

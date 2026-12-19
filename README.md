@@ -2,7 +2,7 @@
 
 **When a booking system breaks, which repair helps passengers first?**
 
-Relay is a MERN application for practising incident response. An engineer can trace a service outage to passenger actions, compare repairs, and hand over an incident with a timeline of verified changes. The demo runs locally with fictional incidents and traffic estimates.
+Relay is a MERN application for practising incident response. An engineer can trace a service outage to passenger actions, compare repairs, and hand over an incident with a timeline of verified changes. Relay uses fictional incidents and traffic estimates. The hosted simulator gives each visitor a separate practice session.
 
 ![Relay shows seat inventory and the delivery queue down. Restoring inventory would reduce blocked attempts from 300 to 80 per hour.](docs/incident.jpg)
 
@@ -13,6 +13,14 @@ Relay is a MERN application for practising incident response. An engineer can tr
 While working on a bus management project, I kept coming back to a passenger who has paid but still has no ticket. Has booking failed, or is delivery the only step that's blocked? The answer changes what the team should check first.
 
 My Azure training introduced me to service monitoring. During my data analysis internship, I practised explaining the same numbers to different audiences. In Relay, an engineer can see which dependency failed, while a passenger gets a plain-language update about what they can still do.
+
+## Hosted practice sessions
+
+The public client uses React and sends requests to a Node.js function running the same Express routes and incident rules as the local app. The hosted endpoint accepts only same-origin requests with the demo header. A random, HTTP-only cookie identifies one browser session. Only its digest is used as a MongoDB document ID. Each workspace stores its incidents, retry keys and a revision for conditional writes. Resetting a workspace leaves other visitors' data alone.
+
+Use fictional names and notes. Demo edits last at most two hours and may disappear sooner if the instance changes or restarts. Sessions have limits on requests, incident count and writes. This is a training exercise with anonymous access, not an operations system for real passenger data.
+
+The portfolio build pins a Relay commit, runs `npm ci` and invokes `node deploy/build.mjs` on Linux. It publishes only `site/relay` as static assets and uses `runtime/relay.cjs` in the server function. The default build verifies the official MongoDB Community archive and packages the server outside the web root. The process listens only on loopback. For a shared database across instances, configure `RELAY_MONGODB_URI` in the hosting environment at build and runtime with access to the dedicated `relay_demo` database. Keep connection strings out of the repository.
 
 ## Run the demo
 
@@ -94,12 +102,12 @@ The API returns JSON errors. Invalid fields return 400, unknown incidents return
 
 ## Verification
 
-I ran these checks locally on Windows with Node.js 24.24.0. All 22 tests passed.
+The original local suite contains 22 checks. The hosted demo adds a session isolation test.
 
 | Command | Result | Coverage |
 | --- | --- | --- |
 | `npm test` | 10 passed | [Model tests](test/model.test.js) cover all 32 failure sets, repair combinations, message privacy, validation and phase transitions. |
-| `npm run test:db` | 12 passed | [Integration tests](test/mongo.integration.js) use HTTP and a separate temporary MongoDB instance. They cover persistence, conflicting edits, invalid requests and seven creation scenarios. |
+| `npm run test:db` | 13 tests | [Integration tests](test/mongo.integration.js) use HTTP and a separate temporary MongoDB instance. They cover persistence, conflicting edits, invalid requests seven creation scenarios, session isolation and resets. |
 | `npm run build` | Passed | Vite produced the production client bundle. |
 
 [GitHub Actions](.github/workflows/test.yml) runs these checks on pushes and pull requests. To check a stale edit manually, open the same active incident in two tabs. Save an update in one tab, then submit the older form. The second tab should offer a reload, and the first note should remain in the timeline.
@@ -127,7 +135,7 @@ Code0 helped add the request key, MongoDB uniqueness check, form behaviour and s
 ## Limits and troubleshooting
 
 - The form keeps the latest submission key while it stays open. Closing the form or submitting different details can lose the original key. Check the incident list before starting over after an uncertain save.
-- Relay simulates full service outages using fixed rates. It has no live monitoring, automated repairs, authentication or tenant isolation. Keep it on localhost and use fictional data.
+- Relay simulates full service outages using fixed rates. The local development server has no sign-in or visitor isolation. Keep it on localhost. The hosted demo uses separate temporary sessions. Neither mode performs monitoring or repairs on live systems.
 - Incident history grows inside a single document. A larger deployment would need retention rules, pagination and access controls. Refresh to see other responders' changes.
 - For **persistent data**, run MongoDB locally at `mongodb://127.0.0.1:27017/relay` or copy `.env.example` to `.env` and set `MONGODB_URI` to a dedicated database. Run `npm run build` followed by `npm start`. Use `npm run dev` for development. Keep credentials out of Git.
 - If the initial MongoDB download fails, use an existing server in persistent mode. For isolated tests, point `MONGOMS_SYSTEM_BINARY` to a compatible local MongoDB binary. Check the Node version and set `PORT` if port 3000 is busy.

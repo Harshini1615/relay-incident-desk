@@ -1324,3 +1324,30 @@ legend {
     transition: none !important;
   }
 }
+
+/* Only the hosted simulator has temporary, visitor-specific workspaces. */
+.practice {
+  background: #e6f6f2;
+  border-bottom: 1px solid #cee6e0;
+  color: #284b49;
+  font-size: 13px;
+}
+.practice .shell {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 8px;
+}
+.practice button {
+  flex: none;
+  font: inherit;
+  color: #075c50;
+  background: transparent;
+  font-weight: 620;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 6px 0;
+  border: 0;
+  cursor: pointer;
+}

@@ -2,7 +2,7 @@ import express from 'express';
 import { createHash } from 'node:crypto';
 import { Problem, createIncident, nextEvent, conflict } from './incident.js';
 
-export function makeApp(store) {
+export function makeApp(store, prepare) {
   const app = express();
   app.disable('x-powered-by');
   const api = express.Router();
@@ -10,6 +10,7 @@ export function makeApp(store) {
     res.set('Cache-Control', 'no-store');
     next();
   });
+  if (prepare) api.use(prepare);
   api.use(express.json({ limit: '12kb' }));
   api.use((req, _res, next) => {
     if (req.method === 'POST' && !req.is('application/json')) {
@@ -18,15 +19,15 @@ export function makeApp(store) {
     next();
   });
 
-  async function find(id) {
+  async function find(id, storage) {
     if (!/^INC-[A-F0-9]{4,8}$/.test(id)) throw new Problem(400, 'Invalid incident ID.');
-    const row = await store.get(id);
+    const row = await storage.get(id);
     if (!row) throw new Problem(404, 'Incident not found.');
     return row;
   }
 
-  api.get('/incidents', async (_req, res) => res.json(await store.list()));
-  api.get('/incidents/:id', async (req, res) => res.json(await find(req.params.id)));
+  api.get('/incidents', async (_req, res) => res.json(await (res.locals.store || store).list()));
+  api.get('/incidents/:id', async (req, res) => res.json(await find(req.params.id, res.locals.store || store)));
   api.post('/incidents', async (req, res) => {
     const key = req.get('Idempotency-Key');
     if (key !== undefined && !/^[A-Za-z0-9._~-]{1,128}$/.test(key)) {
@@ -36,26 +37,26 @@ export function makeApp(store) {
     let row = incident;
     let status = 201;
     if (key === undefined) {
-      row = await store.insert(incident);
+      row = await (res.locals.store || store).insert(incident);
     } else {
       const { title, owner, failures, events } = incident;
       const fingerprint = createHash('sha256')
         .update(JSON.stringify([title, owner, events[0].note, [...failures].sort()]))
         .digest('hex');
-      const saved = await store.insertWithKey(incident, key, fingerprint);
+      const saved = await (res.locals.store || store).insertWithKey(incident, key, fingerprint);
       if (!saved) throw new Problem(409, 'This submission key was already used for a different incident.');
       row = saved.incident;
       status = saved.created ? 201 : 200;
     }
     res
-      .location('/api/incidents/' + row.id)
+      .location(prepare ? '/api/relay?path=/' + row.id : '/api/incidents/' + row.id)
       .status(status)
       .json(row);
   });
   api.post('/incidents/:id/events', async (req, res) => {
-    const current = await find(req.params.id);
+    const current = await find(req.params.id, res.locals.store || store);
     const event = nextEvent(current, req.body);
-    const saved = await store.append(current.id, current.version, event);
+    const saved = await (res.locals.store || store).append(current.id, current.version, event);
     if (!saved) throw conflict();
     res.status(201).json(saved);
   });

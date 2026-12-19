@@ -346,3 +346,58 @@ test('a create replay after an incident update returns the current incident', as
   });
   await assertOnlyIncident(database, updated.data);
 });
+
+test('public demo isolates visitors, retries, stale edits and reset', async t => {
+  const { hostedApp, startDatabase } = await import('../server/hosted.js');
+  const demo = await startDatabase({ uri: db.getUri('relay_demo') });
+  const server = createServer(hostedApp(async () => demo.sessions));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    server.close();
+    await demo.close();
+  });
+  async function send(token, path = '', body, extra = {}) {
+    const url = 'http://127.0.0.1:' + server.address().port + '/api/relay?path=' + encodeURIComponent(path);
+    const r = await fetch(url, {
+      headers: {
+        'X-Relay-Client': '1',
+        ...(token && { Cookie: token }),
+        ...(body && { 'Content-Type': 'application/json' }),
+        ...extra,
+      },
+      method: body ? 'POST' : 'GET',
+      body: body && JSON.stringify(body),
+    });
+    const set = r.headers.get('Set-Cookie');
+    return { status: r.status, data: await r.json(), token: set?.split(';')[0], set };
+  }
+  const a = await send(null);
+  const b = await send(null);
+  assert.equal(a.data.length, 3);
+  assert.notEqual(a.token, b.token);
+  assert.match(a.set, /HttpOnly; SameSite=Strict; Secure/);
+  const body = { owner: 'Sample', title: 'Checkout test', note: 'Test failed', failures: ['pay'] };
+  const headers = { 'Idempotency-Key': 'test-key' };
+  const pair = await Promise.all([send(a.token, '', body, headers), send(a.token, '', body, headers)]);
+  assert.deepEqual(pair.map(v => v.status).sort(), [200,201]);
+  assert.equal(pair[0].data.id, pair[1].data.id);
+  assert.equal((await send(a.token,'',{...body,title:'Changed title'},headers)).status,409);
+  assert.equal((await send(b.token,'/'+pair[0].data.id)).status,404);
+  const other = await send(b.token, '', body, headers);
+  assert.equal(other.status,201);
+  assert.notEqual(other.data.id,pair[0].data.id);
+  assert.equal((await send(null, '', body)).status,409);
+  assert.equal((await send(a.token, '', body, {Origin: 'https://unrelated.invalid'})).status,403);
+  assert.equal((await send(a.token, '', body, {'X-Relay-Client':'0'})).status,403);
+  const route = '/INC-1042/events';
+  const change = { owner:'Sample', note:'Queue checked', failures:['seats'], phase:'Mitigating', version:2 };
+  const race = await Promise.all([send(a.token,route,change),send(a.token,route,change)]);
+  assert.deepEqual(race.map(v=>v.status).sort(),[201,409]);
+  assert.equal((await send(a.token,'/INC-1042')).data.version,3);
+  assert.equal((await send(b.token,'/INC-1042')).data.version,2);
+  assert.equal((await send(a.token, 'reset', {})).status,200);
+  assert.equal((await send(a.token,route,change)).status,409);
+  assert.equal((await send(a.token)).data.length,3);
+  assert.equal((await send(b.token)).data.length,4);
+});
